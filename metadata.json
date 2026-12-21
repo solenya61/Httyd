@@ -1,0 +1,6 @@
+{
+  "name": "Skarvik",
+  "description": "Sinematik shader atmosferinde serbest 3B ejderha uçuşu, doğal deniz kemerleri, mağara geçişleri ve kuzey takımadaları keşif oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
