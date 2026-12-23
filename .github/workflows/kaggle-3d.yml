@@ -1,0 +1,51 @@
+name: Kaggle 3D GPU Jobs
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Comma-separated GLB paths, or 'all'"
+        required: true
+        default: "all"
+      job:
+        description: "Processing job"
+        required: true
+        type: choice
+        options:
+          - glb-audit
+          - glb-thumbnails
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Kaggle CLI
+        run: python -m pip install --upgrade kaggle
+
+      - name: Submit GPU job
+        run: |
+          python scripts/submit_kaggle_3d.py \
+            --models '${{ inputs.models }}' \
+            --job '${{ inputs.job }}' \
+            --owner '${{ github.repository_owner }}' \
+            --output-dir kaggle-output
+
+      - name: Upload generated files
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaggle-3d-${{ inputs.job }}
+          path: kaggle-output/**
+          if-no-files-found: warn
