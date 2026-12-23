@@ -1,6 +1,11 @@
 name: Kaggle 3D GPU Jobs
 
 on:
+  push:
+    paths:
+      - "3d-queue/queue.json"
+      - "scripts/**"
+      - ".github/workflows/kaggle-3d.yml"
   workflow_dispatch:
     inputs:
       models:
@@ -16,7 +21,7 @@ on:
           - glb-thumbnails
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   submit:
@@ -37,11 +42,28 @@ jobs:
 
       - name: Submit GPU job
         run: |
-          python scripts/submit_kaggle_3d.py \
-            --models '${{ inputs.models }}' \
-            --job '${{ inputs.job }}' \
-            --owner '${{ github.repository_owner }}' \
-            --output-dir kaggle-output
+          if [[ '${{ github.event_name }}' == 'workflow_dispatch' ]]; then
+            python scripts/submit_kaggle_3d.py \
+              --models '${{ inputs.models }}' \
+              --job '${{ inputs.job }}' \
+              --owner '${{ github.repository_owner }}' \
+              --output-dir kaggle-output
+          else
+            python scripts/submit_kaggle_3d.py \
+              --queue 3d-queue/queue.json \
+              --owner '${{ github.repository_owner }}' \
+              --output-dir kaggle-output
+          fi
+
+      - name: Commit queue status
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add 3d-queue/queue.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update 3D job queue status"
+            git push
+          fi
 
       - name: Upload generated files
         uses: actions/upload-artifact@v4

@@ -49,10 +49,43 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", default="all")
     parser.add_argument("--job", choices=["glb-audit", "glb-thumbnails"], default="glb-audit")
+    parser.add_argument("--queue")
     parser.add_argument("--owner", required=True)
     parser.add_argument("--output-dir", default="kaggle-output")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+
+    if args.queue:
+        queue_path = REPO_ROOT / args.queue
+        queue = json.loads(queue_path.read_text(encoding="utf-8"))
+        pending = [item for item in queue.get("jobs", []) if item.get("status", "pending") == "pending"]
+        if not pending:
+            print("No pending 3D jobs")
+            return
+        for item in pending:
+            item["status"] = "running"
+            queue_path.write_text(json.dumps(queue, indent=2) + "\n", encoding="utf-8")
+            models = ",".join(item.get("models", ["all"]))
+            result = run([
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--models", models,
+                "--job", item.get("job", "glb-audit"),
+                "--owner", args.owner,
+                "--output-dir", args.output_dir,
+            ], check=False)
+            if result.returncode != 0:
+                item["status"] = "failed"
+                item["error"] = (result.stderr or result.stdout).strip()
+            else:
+                item["status"] = "submitted"
+                try:
+                    data = json.loads(result.stdout[result.stdout.rfind("{"):result.stdout.rfind("}") + 1])
+                    item["kernel"] = data.get("kernel")
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            queue_path.write_text(json.dumps(queue, indent=2) + "\n", encoding="utf-8")
+        return
 
     models = resolve_models(args.models)
     if not models:
