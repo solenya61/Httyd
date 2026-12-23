@@ -15,11 +15,13 @@ import com.example.game.world.SkyBerry
 import com.example.game.world.TimeOfDay
 import com.example.game.world.WorldSettlements
 import com.example.game.world.lerpAtmosphere
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class WildDragonState(
   val species: DragonSpecies,
@@ -28,7 +30,15 @@ data class WildDragonState(
   var z: Float = 0f,
   var yawDeg: Float = 0f,
   var pitchDeg: Float = 0f,
+  var rollDeg: Float = 0f,
   var wingDeg: Float = 0f,
+)
+
+private class WildDragonGlbEntry(
+  val model: GlbModel,
+  val flyClip: Int,
+  val idleClip: Int,
+  val isTitan: Boolean,
 )
 
 data class FlightTelemetry(
@@ -76,6 +86,33 @@ class DragonRenderer(
   private lateinit var worldProg: ShaderProgram
   private lateinit var waterProg: ShaderProgram
   private lateinit var particleProg: ShaderProgram
+  private lateinit var modelProg: ShaderProgram
+
+  private var stoickNpcModel: GlbModel? = null
+  private var astridNpcModel: GlbModel? = null
+  private var astridIdleClip = 0
+  private var vikingHouseModel: GlbModel? = null
+
+  private var nightFuryModel: GlbModel? = null
+  private var nfFlyCruiseClip = 0
+  private var nfFlyFastClip = 0
+  private var nfFlyLeftClip = 0
+  private var nfFlyRightClip = 0
+  private var nfFlyHoverClip = 0
+  private var nfClimbClip = 0
+  private var nfClimbLeftClip = 0
+  private var nfClimbRightClip = 0
+  private var nfDiveClip = 0
+  private var nfDiveLeftClip = 0
+  private var nfDiveRightClip = 0
+  private var nfIdleClip = 0
+  private var nfAnimTime = 0f
+
+  private val wildGlbModels = HashMap<String, WildDragonGlbEntry>()
+  private val pendingGlbUploads = ConcurrentLinkedQueue<Pair<String, WildDragonGlbEntry>>()
+  private val pendingMiscUploads = ConcurrentLinkedQueue<() -> Unit>()
+  @Volatile private var loadGeneration = 0
+  private var frameCounter = 0
 
   private var texRockId = 0
   private var texMossId = 0
@@ -127,10 +164,56 @@ class DragonRenderer(
     worldProg = ShaderProgram(ShaderLibrary.WORLD_VERT, ShaderLibrary.WORLD_FRAG, "World")
     waterProg = ShaderProgram(ShaderLibrary.WATER_VERT, ShaderLibrary.WATER_FRAG, "Water")
     particleProg = ShaderProgram(ShaderLibrary.PARTICLE_VERT, ShaderLibrary.PARTICLE_FRAG, "Particle")
+    modelProg = ShaderProgram(ShaderLibrary.TEXTURED_MODEL_VERT, ShaderLibrary.TEXTURED_MODEL_FRAG, "TexturedModel")
 
     texRockId = TextureLoader.loadTileableTexture(context, R.drawable.tex_cliff_rock_1797887414809, 512)
     texMossId = TextureLoader.loadTileableTexture(context, R.drawable.tex_nordic_moss_1797887411137, 512)
     texWoodId = TextureLoader.loadTileableTexture(context, R.drawable.tex_timber_wood_1797887414760, 512)
+
+    val gen = ++loadGeneration
+    wildGlbModels.clear()
+    pendingGlbUploads.clear()
+    pendingMiscUploads.clear()
+    astridNpcModel = null
+    vikingHouseModel = null
+    nfAnimTime = 0f
+    frameCounter = 0
+
+    stoickNpcModel = GlbModelLoader.loadFromAssets(
+      context = context,
+      assetPath = "models/stoick_npc.glb",
+      targetSize = 4.4f,
+      sizeMode = GlbSizeMode.HEIGHT,
+      groundAtZero = true,
+      autoAlignForward = false,
+    )?.also { it.uploadToGpu() }
+
+    val playerSpec = FieldCatalog.PLAYER_DRAGON
+    nightFuryModel = GlbModelLoader.loadFromAssets(
+      context = context,
+      assetPath = playerSpec.assetPath,
+      targetSize = playerSpec.worldSize,
+      sizeMode = GlbSizeMode.MAX_HORIZONTAL,
+      groundAtZero = false,
+      autoAlignForward = true,
+      initialClipNames = playerSpec.preferredFlyAnims,
+    )?.also { nf ->
+      nf.uploadToGpu()
+      nfFlyCruiseClip = nf.findAnimation("Toothless_Sky_Flying_50", "F_move01")
+      nfFlyFastClip = nf.findAnimation("Toothless_Sky_Flying_100", "Toothless_Sky_Flying_75", "F_move01")
+      nfFlyLeftClip = nf.findAnimation("Toothless_Sky_Flying_Left_50", "Toothless_Sky_Flying_Left_0", "Toothless_Sky_Flying_50")
+      nfFlyRightClip = nf.findAnimation("Toothless_Sky_Flying_Right_50", "Toothless_Sky_Flying_Right_0", "Toothless_Sky_Flying_50")
+      nfFlyHoverClip = nf.findAnimation("Toothless_Sky_Flying_Hover", "Toothless_Sky_Flying_0")
+      nfClimbClip = nf.findAnimation("Toothless_Sky_Climb_75", "Toothless_Sky_Climb_50", "Toothless_Sky_Flying_50")
+      nfClimbLeftClip = nf.findAnimation("Toothless_Sky_Climb_Left_75", "Toothless_Sky_Climb_Left_50", "Toothless_Sky_Climb_75")
+      nfClimbRightClip = nf.findAnimation("Toothless_Sky_Climb_Right_75", "Toothless_Sky_Climb_Right_50", "Toothless_Sky_Climb_75")
+      nfDiveClip = nf.findAnimation("Toothless_Sky_Diving", "Toothless_Sky_Flying_100")
+      nfDiveLeftClip = nf.findAnimation("Toothless_Sky_Diving_Left", "Toothless_Sky_Diving")
+      nfDiveRightClip = nf.findAnimation("Toothless_Sky_Diving_Right", "Toothless_Sky_Diving")
+      nfIdleClip = nf.findAnimation("Toothless_Idle_Loop", "idle01")
+    }
+
+    startWildDragonLoader(gen)
 
     skyDome = SkyAndOceanMeshes.buildSkyDome().also { it.uploadToGpu() }
     oceanGrid = SkyAndOceanMeshes.buildOceanGrid(gridSize = 72, halfExtent = 1150f).also { it.uploadToGpu() }
@@ -177,6 +260,16 @@ class DragonRenderer(
     val dt = if (lastFrameNs == 0L) 0.016f else ((now - lastFrameNs) * 1e-9f).coerceIn(0.001f, 0.05f)
     lastFrameNs = now
     totalTime += dt
+
+    frameCounter++
+    pollOnePendingGlbUpload()
+
+    val animSpeed = if (physics.isMounted) {
+      0.78f + (physics.speed / 56f).coerceIn(0f, 0.72f) + physics.flapImpulse * 0.45f
+    } else {
+      0.92f
+    }
+    nfAnimTime += dt * animSpeed
 
     currentPalette = lerpAtmosphere(currentPalette, targetTimeOfDay.palette(), (dt * 2.2f).coerceIn(0f, 1f))
 
@@ -246,27 +339,128 @@ class DragonRenderer(
     }
   }
 
+  private fun startWildDragonLoader(gen: Int) {
+    val appCtx = context.applicationContext
+    val speciesOrder = FieldCatalog.SPECIES
+    Thread({
+      // 1. Prioritize Skarvik Harbor NPC (Astrid) & Viking House so the starting village comes alive first
+      if (loadGeneration != gen) return@Thread
+      GlbModelLoader.loadFromAssets(
+        context = appCtx,
+        assetPath = "models/astrid_npc.glb",
+        targetSize = 3.65f,
+        sizeMode = GlbSizeMode.HEIGHT,
+        groundAtZero = true,
+        autoAlignForward = true,
+        initialClipNames = arrayOf("idle01", "normal01"),
+      )?.let { astrid ->
+        if (loadGeneration == gen) {
+          val clip = astrid.findAnimation("idle01", "normal01")
+          pendingMiscUploads.offer {
+            astrid.uploadToGpu()
+            astridIdleClip = clip
+            astridNpcModel = astrid
+          }
+        }
+      }
+
+      if (loadGeneration != gen) return@Thread
+      GlbModelLoader.loadFromAssets(
+        context = appCtx,
+        assetPath = "models/viking_house.glb",
+        targetSize = 13.0f,
+        sizeMode = GlbSizeMode.MAX_HORIZONTAL,
+        groundAtZero = true,
+        autoAlignForward = false,
+      )?.let { house ->
+        if (loadGeneration == gen) {
+          pendingMiscUploads.offer {
+            house.uploadToGpu()
+            vikingHouseModel = house
+          }
+        }
+      }
+
+      // 2. Stream all 16 wild animated dragon species progressively
+      for (sp in speciesOrder) {
+        if (loadGeneration != gen) return@Thread
+        val model = GlbModelLoader.loadFromAssets(
+          context = appCtx,
+          assetPath = sp.assetPath,
+          targetSize = sp.worldSize,
+          sizeMode = GlbSizeMode.MAX_HORIZONTAL,
+          groundAtZero = sp.groundAtZero,
+          autoAlignForward = true,
+          initialClipNames = if (sp.isWaterTitan) sp.preferredIdleAnims else sp.preferredFlyAnims,
+        ) ?: continue
+        if (loadGeneration != gen) return@Thread
+        val flyClip = model.findAnimation(*sp.preferredFlyAnims)
+        val idleClip = model.findAnimation(*sp.preferredIdleAnims)
+        pendingGlbUploads.offer(sp.id to WildDragonGlbEntry(model, flyClip, idleClip, sp.isWaterTitan))
+      }
+    }, "SkarvikGlbLoader").apply {
+      isDaemon = true
+      priority = Thread.MIN_PRIORITY + 1
+      start()
+    }
+  }
+
+  private fun pollOnePendingGlbUpload() {
+    val misc = pendingMiscUploads.poll()
+    if (misc != null) {
+      misc()
+      return
+    }
+    val next = pendingGlbUploads.poll() ?: return
+    val (id, entry) = next
+    entry.model.uploadToGpu()
+    wildGlbModels[id] = entry
+  }
+
   private fun updateWildDragons() {
+    val spawnTick = (totalTime * 20f).toInt()
     for ((idx, wd) in wildDragons.withIndex()) {
       val s = wd.species
-      val angle = totalTime * s.patrolSpeed + idx * 2.1f
-      wd.x = s.homeX + cos(angle) * s.patrolRadius
-      wd.z = s.homeZ + sin(angle) * s.patrolRadius * 0.85f
-      wd.y = s.patrolAlt + sin(totalTime * 0.55f + idx) * 9.5f
-      val tx = -sin(angle) * s.patrolRadius
-      val tz = cos(angle) * s.patrolRadius * 0.85f
-      wd.yawDeg = atan2(-tx, -tz) * Math3D.RAD_TO_DEG
-      wd.pitchDeg = cos(totalTime * 0.55f + idx) * 7f
-      wd.wingDeg = 8f + sin(totalTime * 3.1f + idx * 1.4f) * 18f
+      if (s.isWaterTitan) {
+        wd.x = s.homeX
+        wd.y = s.patrolAlt + sin(totalTime * 0.35f + idx) * 0.9f
+        wd.z = s.homeZ
+        wd.yawDeg = s.titanYawDeg + sin(totalTime * 0.22f + idx * 1.7f) * 4.5f
+        wd.pitchDeg = sin(totalTime * 0.28f + idx) * 1.2f
+        wd.rollDeg = 0f
+        wd.wingDeg = 0f
+        // Faint oceanic aura mist around colossal titans
+        if (spawnTick % 12 == (idx % 12)) {
+          particles.spawn(
+            wd.x + (sin(totalTime * 0.9f + idx) * 18f),
+            2.2f,
+            wd.z + (cos(totalTime * 0.7f + idx) * 18f),
+            0f, 1.4f, 0f,
+            2.2f, 520f,
+            s.emissiveR, s.emissiveG, s.emissiveB, 0.24f,
+          )
+        }
+      } else {
+        val angle = totalTime * s.patrolSpeed + idx * 1.55f
+        wd.x = s.homeX + cos(angle) * s.patrolRadius
+        wd.z = s.homeZ + sin(angle) * s.patrolRadius * 0.85f
+        wd.y = s.patrolAlt + sin(totalTime * 0.55f + idx) * 8.0f
+        val tx = -sin(angle) * s.patrolRadius
+        val tz = cos(angle) * s.patrolRadius * 0.85f
+        wd.yawDeg = atan2(-tx, -tz) * Math3D.RAD_TO_DEG
+        wd.pitchDeg = cos(totalTime * 0.55f + idx) * 6.5f
+        wd.rollDeg = -18f
+        wd.wingDeg = 8f + sin(totalTime * 3.1f + idx * 1.4f) * 18f
 
-      // Subtle glowing wing wisps make distant wild dragons visible in sky haze
-      if ((totalTime * 20f).toInt() % 3 == idx) {
-        particles.spawn(
-          wd.x, wd.y, wd.z,
-          0f, 0.4f, 0f,
-          0.95f, 340f,
-          s.emissiveR, s.emissiveG, s.emissiveB, 0.42f,
-        )
+        // Subtle glowing wing wisps make distant wild dragons visible in sky haze
+        if (spawnTick % 12 == (idx % 12)) {
+          particles.spawn(
+            wd.x, wd.y, wd.z,
+            0f, 0.4f, 0f,
+            0.95f, 340f,
+            s.emissiveR, s.emissiveG, s.emissiveB, 0.36f,
+          )
+        }
       }
     }
   }
@@ -384,10 +578,20 @@ class DragonRenderer(
     val uEmissive = worldProg.uniform("uEmissiveBoost")
     GLES20.glUniform1f(uEmissive, 0.7f)
 
-    // Draw the 3 Nordic villagers standing outside their houses with gentle idle breathing
+    // Draw the Nordic villagers standing outside their houses with gentle idle breathing
+    var borikRenderedWithGlb = false
+    var astridRenderedWithGlb = false
     for (i in WorldSettlements.NPCS.indices) {
       val npc = WorldSettlements.NPCS[i]
       val ny = world.sampleRawIslandHeight(npc.x, npc.z).coerceAtLeast(2f)
+      if (npc.id == "borik" && stoickNpcModel != null) {
+        borikRenderedWithGlb = true
+        continue
+      }
+      if (npc.id == "astrid" && astridNpcModel != null) {
+        astridRenderedWithGlb = true
+        continue
+      }
       val idleBob = sin(totalTime * 1.9f + i * 1.4f) * 0.08f
       Matrix.setIdentityM(modelMatrix, 0)
       Matrix.translateM(modelMatrix, 0, npc.x, ny + idleBob, npc.z)
@@ -405,6 +609,81 @@ class DragonRenderer(
       GLES20.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
       riderFootMesh.draw(aPos, aNormal, aColor)
     }
+
+    val needsModelProg = (borikRenderedWithGlb && stoickNpcModel != null) ||
+      (astridRenderedWithGlb && astridNpcModel != null) ||
+      vikingHouseModel != null
+    if (needsModelProg) {
+      modelProg.use()
+      uploadModelCommonUniforms()
+    }
+
+    // Render loaded GLB village chief (Borik / Stoick) with matching shader-pack lighting
+    val stoick = stoickNpcModel
+    if (borikRenderedWithGlb && stoick != null) {
+      val npc = WorldSettlements.NPCS.first { it.id == "borik" }
+      val ny = world.sampleRawIslandHeight(npc.x, npc.z).coerceAtLeast(2f)
+      stoick.updateAnimation(0, totalTime, loop = true)
+
+      val breathScale = 1f + sin(totalTime * 1.9f) * 0.018f
+      val idleSway = sin(totalTime * 1.05f) * 2.5f
+      Matrix.setIdentityM(modelMatrix, 0)
+      Matrix.translateM(modelMatrix, 0, npc.x, ny, npc.z)
+      Matrix.rotateM(modelMatrix, 0, 180f + npc.facingDeg + idleSway, 0f, 1f, 0f)
+      Matrix.scaleM(modelMatrix, 0, 1f, breathScale, 1f)
+      stoick.draw(modelProg, vpMatrix, modelMatrix)
+    }
+
+    // Render animated Astrid GLB NPC at Skarvik Harbor (with distance-aware skinning)
+    val astrid = astridNpcModel
+    if (astridRenderedWithGlb && astrid != null) {
+      val npc = WorldSettlements.NPCS.first { it.id == "astrid" }
+      val ny = world.sampleRawIslandHeight(npc.x, npc.z).coerceAtLeast(2f)
+      val dx = npc.x - physics.camX; val dz = npc.z - physics.camZ
+      val distSq = dx * dx + dz * dz
+      if (distSq < 180f * 180f) {
+        if (distSq < 70f * 70f || frameCounter % 2 == 0) {
+          astrid.updateAnimation(astridIdleClip, totalTime, loop = true)
+        }
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, npc.x, ny, npc.z)
+        Matrix.rotateM(modelMatrix, 0, 180f + npc.facingDeg, 0f, 1f, 0f)
+        astrid.draw(modelProg, vpMatrix, modelMatrix)
+      }
+    }
+
+    // Render detailed static Viking House GLB at smith_longhouse slot in Skarvik Harbor
+    val vHouse = vikingHouseModel
+    if (vHouse != null) {
+      val house = WorldSettlements.HOUSES.firstOrNull { it.useGlbHouse }
+      if (house != null) {
+        val hy = world.sampleRawIslandHeight(house.x, house.z).coerceAtLeast(4f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, house.x, hy - 0.35f, house.z)
+        Matrix.rotateM(modelMatrix, 0, house.yawDeg, 0f, 1f, 0f)
+        vHouse.draw(modelProg, vpMatrix, modelMatrix)
+      }
+    }
+  }
+
+  private fun uploadModelCommonUniforms(fogScale: Float = 1f, rimBoost: Float = 1f, pointBoost: Float = 1f) {
+    GLES20.glUniform3f(modelProg.uniform("uCamPos"), physics.camX, physics.camY, physics.camZ)
+    GLES20.glUniform3fv(modelProg.uniform("uSunDir"), 1, currentPalette.sunDir, 0)
+    GLES20.glUniform3fv(modelProg.uniform("uSunColor"), 1, currentPalette.sunColor, 0)
+    GLES20.glUniform3fv(modelProg.uniform("uSunGlowColor"), 1, currentPalette.sunGlowColor, 0)
+    GLES20.glUniform3fv(modelProg.uniform("uAmbientSky"), 1, currentPalette.ambientSky, 0)
+    GLES20.glUniform3fv(modelProg.uniform("uAmbientGround"), 1, currentPalette.ambientGround, 0)
+    GLES20.glUniform3f(
+      modelProg.uniform("uRimColor"),
+      currentPalette.rimColor[0] * rimBoost,
+      currentPalette.rimColor[1] * rimBoost,
+      currentPalette.rimColor[2] * rimBoost,
+    )
+    GLES20.glUniform3fv(modelProg.uniform("uFogColor"), 1, currentPalette.fogColor, 0)
+    GLES20.glUniform1f(modelProg.uniform("uFogDensity"), currentPalette.fogDensity * fogScale)
+    GLES20.glUniform3f(modelProg.uniform("uPointLightPos"), physics.activeLightX, physics.activeLightY, physics.activeLightZ)
+    GLES20.glUniform3f(modelProg.uniform("uPointLightColor"), physics.activeLightR, physics.activeLightG, physics.activeLightB)
+    GLES20.glUniform1f(modelProg.uniform("uPointLightIntensity"), physics.activeLightIntensity * pointBoost)
   }
 
   private fun drawSkyBerries() {
@@ -489,23 +768,116 @@ class DragonRenderer(
   }
 
   private fun drawWildDragons() {
-    worldProg.use()
-    uploadWorldCommonUniforms()
+    var usingModelProg = false
+    var lastFogScale = -1f
+
     for ((idx, wd) in wildDragons.withIndex()) {
       val s = wd.species
-      drawDragonInstance(
-        x = wd.x, y = wd.y, z = wd.z,
-        yawDeg = wd.yawDeg, pitchDeg = wd.pitchDeg, rollDeg = -24f,
-        wingAngleDeg = wd.wingDeg, wingSweepDeg = 4f,
-        tailPhase = totalTime * 3.4f + idx * 1.6f,
-        scale = s.scale,
-        emissiveBoost = 0.85f,
-        tintR = s.tintR, tintG = s.tintG, tintB = s.tintB,
-      )
+      val dx = wd.x - physics.camX
+      val dy = wd.y - physics.camY
+      val dz = wd.z - physics.camZ
+      val dist = sqrt(dx * dx + dy * dy + dz * dz)
+
+      // Cull non-titans beyond ocean mist; colossal titans loom on the horizon!
+      val maxDrawDist = if (s.isWaterTitan) 980f else 520f
+      if (dist > maxDrawDist) continue
+
+      val entry = wildGlbModels[s.id]
+      if (entry != null) {
+        if (!usingModelProg) {
+          modelProg.use()
+          usingModelProg = true
+          lastFogScale = -1f
+        }
+        val fogScale = if (entry.isTitan) 0.55f else 1.0f
+        if (fogScale != lastFogScale) {
+          uploadModelCommonUniforms(fogScale = fogScale)
+          lastFogScale = fogScale
+        }
+
+        // Distance-culled CPU skinning LOD for smooth framerate with 13 rigged dragons
+        val shouldSkin = when {
+          entry.isTitan && dist < 260f -> true
+          entry.isTitan && dist < 520f -> (frameCounter + idx) % 2 == 0
+          entry.isTitan -> (frameCounter + idx) % 4 == 0
+          dist < 160f -> true
+          dist < 340f -> (frameCounter + idx) % 2 == 0
+          else -> false
+        }
+        if (shouldSkin) {
+          val clip = if (entry.isTitan) entry.idleClip else entry.flyClip
+          val speed = if (entry.isTitan) 0.85f else 1.0f
+          entry.model.updateAnimation(clip, totalTime * speed + idx * 0.7f, loop = true)
+        }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, wd.x, wd.y, wd.z)
+        Matrix.rotateM(modelMatrix, 0, wd.yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, wd.pitchDeg, 1f, 0f, 0f)
+        if (wd.rollDeg != 0f) {
+          Matrix.rotateM(modelMatrix, 0, wd.rollDeg, 0f, 0f, 1f)
+        }
+        entry.model.draw(modelProg, vpMatrix, modelMatrix)
+      } else {
+        // Lightweight procedural silhouette while the GLB streams in the background
+        worldProg.use()
+        usingModelProg = false
+        uploadWorldCommonUniforms()
+        drawDragonInstance(
+          x = wd.x, y = wd.y, z = wd.z,
+          yawDeg = wd.yawDeg, pitchDeg = wd.pitchDeg, rollDeg = wd.rollDeg,
+          wingAngleDeg = wd.wingDeg, wingSweepDeg = 4f,
+          tailPhase = totalTime * 3.4f + idx * 1.6f,
+          scale = (s.worldSize * 0.14f).coerceIn(0.8f, 3.8f),
+          emissiveBoost = 0.75f,
+          tintR = (0.45f + s.emissiveR * 0.55f).coerceIn(0f, 1f),
+          tintG = (0.45f + s.emissiveG * 0.55f).coerceIn(0f, 1f),
+          tintB = (0.45f + s.emissiveB * 0.55f).coerceIn(0f, 1f),
+        )
+      }
     }
   }
 
   private fun drawPlayerDragon() {
+    val nf = nightFuryModel
+    if (nf != null) {
+      val clip = when {
+        !physics.isMounted -> nfIdleClip
+        physics.diveFactor > 0.35f || physics.pitchDeg < -18f -> when {
+          physics.rollDeg > 12f -> nfDiveLeftClip
+          physics.rollDeg < -12f -> nfDiveRightClip
+          else -> nfDiveClip
+        }
+        physics.pitchDeg > 14f -> when {
+          physics.rollDeg > 12f -> nfClimbLeftClip
+          physics.rollDeg < -12f -> nfClimbRightClip
+          else -> nfClimbClip
+        }
+        physics.speed < 20f -> nfFlyHoverClip
+        physics.rollDeg > 12f -> nfFlyLeftClip
+        physics.rollDeg < -12f -> nfFlyRightClip
+        physics.speed > 44f -> nfFlyFastClip
+        else -> nfFlyCruiseClip
+      }
+      nf.updateAnimation(clip, nfAnimTime, loop = true)
+
+      modelProg.use()
+      val buffGlow = if (physics.activeBuff != null) 0.25f else 0f
+      val plasmaRim = 1.0f + physics.emissivePulse * 0.85f + buffGlow
+      uploadModelCommonUniforms(fogScale = 0.85f, rimBoost = plasmaRim, pointBoost = 1.25f)
+
+      val groundLift = if (physics.isMounted) 0f else 1.4f
+      Matrix.setIdentityM(modelMatrix, 0)
+      Matrix.translateM(modelMatrix, 0, physics.posX, physics.posY + groundLift, physics.posZ)
+      Matrix.rotateM(modelMatrix, 0, physics.yawDeg, 0f, 1f, 0f)
+      if (physics.isMounted) {
+        Matrix.rotateM(modelMatrix, 0, physics.pitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(modelMatrix, 0, physics.rollDeg, 0f, 0f, 1f)
+      }
+      nf.draw(modelProg, vpMatrix, modelMatrix)
+      return
+    }
+
     worldProg.use()
     uploadWorldCommonUniforms()
     val buffGlow = if (physics.activeBuff != null) 0.45f else 0f

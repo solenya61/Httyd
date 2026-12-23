@@ -10,6 +10,7 @@ data class VillageHouse(
   val height: Float,
   val yawDeg: Float,
   val hasPorch: Boolean = true,
+  val useGlbHouse: Boolean = false,
 )
 
 data class NpcCharacter(
@@ -36,6 +37,7 @@ object WorldSettlements {
       depth = 7.4f,
       height = 5.4f,
       yawDeg = 18f,
+      useGlbHouse = true,
     ),
     VillageHouse(
       id = "hunter_cottage",
@@ -83,6 +85,21 @@ object WorldSettlements {
       lines = listOf(
         "Eyeri yeni yağladım. Kuzeydeki Fısıltı Mağarası'nın mavi taşlarına yakın uç, alevin orada daha parlak yanar.",
         "Eğer Kızıl Koy'a uğrarsan Avcı Sigrid'e selam söyle; yüksek kayalardaki Kor Kanadı'nı o herkesten iyi tanır.",
+      ),
+    ),
+    NpcCharacter(
+      id = "astrid",
+      name = "Astrid",
+      role = "Ejderha Binicisi",
+      x = -14f,
+      z = 44f,
+      facingDeg = -25f,
+      cloakR = 0.18f,
+      cloakG = 0.44f,
+      cloakB = 0.72f,
+      lines = listOf(
+        "Doğu tepelerinde Ölümcül Nadder'ı gördüm. Rüzgâra karşı dönüp diken yağmurundan kaçmayı sakın unutma!",
+        "Bulut Sıçrayan ise kuzey fiyordunda Şaşkın Canavar'ın yakınlarında süzülüyor. Dört kanadıyla gökte harika görünüyor.",
       ),
     ),
     NpcCharacter(

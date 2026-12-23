@@ -469,6 +469,7 @@ class ArchipelagoWorld {
   private fun buildSettlementHouses(mb: MeshBuilder) {
     // Rich Nordic longhouses & cottages with stone plinths, glowing windows, wooden porches, & chimneys!
     for (house in WorldSettlements.HOUSES) {
+      if (house.useGlbHouse) continue
       val hy = sampleRawIslandHeight(house.x, house.z).coerceAtLeast(4f)
       val w = house.width
       val d = house.depth

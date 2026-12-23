@@ -469,4 +469,91 @@ object ShaderLibrary {
       gl_FragColor = vec4(vColor.rgb, alpha);
     }
   """
+
+  // 5) Textured GLB Model Shader (Characters, Villages, Animated Dragons) matching Skarvik lighting
+  const val TEXTURED_MODEL_VERT = """
+    uniform mat4 uMVP;
+    uniform mat4 uModel;
+    attribute vec3 aPos;
+    attribute vec3 aNormal;
+    attribute vec2 aUv;
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying vec2 vUv;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      vWorldPos = wp.xyz;
+      vNormal = normalize(vec3(uModel * vec4(aNormal, 0.0)));
+      vUv = aUv;
+      gl_Position = uMVP * wp;
+    }
+  """
+
+  const val TEXTURED_MODEL_FRAG = """
+    precision mediump float;
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying vec2 vUv;
+
+    uniform sampler2D uTex;
+    uniform float uHasTex;
+    uniform vec4 uBaseColorFactor;
+    uniform float uAlphaCutoff;
+
+    uniform vec3 uCamPos;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunColor;
+    uniform vec3 uSunGlowColor;
+    uniform vec3 uAmbientSky;
+    uniform vec3 uAmbientGround;
+    uniform vec3 uRimColor;
+    uniform vec3 uFogColor;
+    uniform float uFogDensity;
+    uniform vec3 uPointLightPos;
+    uniform vec3 uPointLightColor;
+    uniform float uPointLightIntensity;
+
+    void main() {
+      vec4 texSample = uHasTex > 0.5 ? texture2D(uTex, vUv) : vec4(1.0);
+      vec4 base = texSample * uBaseColorFactor;
+      if (uAlphaCutoff >= 0.0 && base.a < uAlphaCutoff) discard;
+
+      vec3 n = normalize(vNormal);
+      vec3 viewVec = uCamPos - vWorldPos;
+      float dist = length(viewVec);
+      vec3 v = viewVec / max(dist, 0.0001);
+      vec3 l = normalize(uSunDir);
+
+      float hemi = n.y * 0.5 + 0.5;
+      vec3 ambient = mix(uAmbientGround, uAmbientSky, hemi) * 1.15;
+
+      float ndl = dot(n, l);
+      float diff = max(ndl * 0.72 + 0.28, 0.0);
+      float hardSun = max(ndl, 0.0);
+      vec3 sunLit = uSunColor * (diff * 0.58 + hardSun * 0.45);
+
+      float rim = pow(max(1.0 - max(dot(n, v), 0.0), 0.0001), 3.0);
+      float sunBack = pow(max(dot(-v, l), 0.0001), 2.2);
+      vec3 rimLight = uRimColor * rim * (0.22 + 0.36 * sunBack);
+
+      vec3 pVec = uPointLightPos - vWorldPos;
+      float pDist = length(pVec);
+      float pAtten = uPointLightIntensity / (1.0 + pDist * pDist * 0.0028);
+      float pDiff = max(dot(n, pVec / max(pDist, 0.001)) * 0.7 + 0.3, 0.0);
+      vec3 pointLit = uPointLightColor * pDiff * pAtten;
+
+      vec3 col = base.rgb * (ambient + sunLit + pointLit) + rimLight;
+
+      float heightFactor = exp(-max(vWorldPos.y - 4.0, 0.0) * 0.011);
+      float fogDistTerm = max(dist * uFogDensity * (0.72 + 0.55 * heightFactor), 0.0001);
+      float fogAmt = 1.0 - exp(-pow(fogDistTerm, 1.45));
+      fogAmt = clamp(fogAmt, 0.0, 0.94);
+      float fogSunScatter = pow(max(dot(-v, l), 0.0001), 3.0);
+      vec3 finalFog = mix(uFogColor, uSunGlowColor, fogSunScatter * 0.42);
+      col = mix(col, finalFog, fogAmt);
+
+      col = col / (col + vec3(0.95)) * 1.50;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  """
 }

@@ -381,13 +381,17 @@ private fun DynamicMapPage(
           for (sp in FieldCatalog.SPECIES) {
             val c = toMap(sp.homeX, sp.homeZ)
             val spotted = sp.id in state.spottedSpeciesIds
-            val col = if (spotted) Color(sp.emissiveR, sp.emissiveG, sp.emissiveB, 0.75f) else SepiaMuted.copy(alpha = 0.28f)
+            val col = if (spotted) Color(sp.emissiveR, sp.emissiveG, sp.emissiveB, 0.78f) else SepiaMuted.copy(alpha = 0.30f)
+            val ringRadius = if (sp.isWaterTitan) 20f else 14f
             drawCircle(
               color = col,
-              radius = 24f,
+              radius = ringRadius,
               center = c,
-              style = Stroke(width = 1.6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
+              style = Stroke(width = if (sp.isWaterTitan) 2.0f else 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))),
             )
+            if (spotted) {
+              drawCircle(color = col.copy(alpha = 0.9f), radius = if (sp.isWaterTitan) 4.2f else 3.0f, center = c)
+            }
           }
 
           // Landmark pins (diamond wax seal marks)
@@ -500,92 +504,154 @@ private fun DragonBestiaryPage(state: FlightUiState) {
   LazyColumn(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    item(key = "player_${FieldCatalog.PLAYER_DRAGON.id}") {
+      DragonSketchCard(species = FieldCatalog.PLAYER_DRAGON, spotted = true, isMount = true)
+    }
     items(FieldCatalog.SPECIES, key = { it.id }) { sp ->
       val spotted = sp.id in state.spottedSpeciesIds
-      DragonSketchCard(species = sp, spotted = spotted)
+      DragonSketchCard(species = sp, spotted = spotted, isMount = false)
     }
   }
 }
 
 @Composable
-private fun DragonSketchCard(species: DragonSpecies, spotted: Boolean) {
+private fun DragonSketchCard(species: DragonSpecies, spotted: Boolean, isMount: Boolean) {
+  val classColor = Color(species.dragonClass.colorHex)
   Column(
     modifier = Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
-      .background(ParchmentLight.copy(alpha = 0.78f))
-      .border(1.dp, if (spotted) GoldInk.copy(alpha = 0.55f) else SepiaMuted.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+      .background(ParchmentLight.copy(alpha = 0.82f))
+      .border(1.dp, if (spotted) classColor.copy(alpha = 0.65f) else SepiaMuted.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
       .padding(12.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
+      verticalAlignment = Alignment.Top,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Column {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
         Text(
           text = species.name,
           style = MaterialTheme.typography.titleLarge,
           color = SepiaInk,
         )
         Text(
+          text = "${species.englishName}  ·  ${species.dragonClass.turkishName}",
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = classColor,
+        )
+        Text(
           text = "${stringResource(R.string.species_habitat_label)}: ${species.regionName}",
           style = MaterialTheme.typography.labelSmall,
-          color = SeaInk,
+          color = SepiaMuted,
         )
       }
       Box(
         modifier = Modifier
           .clip(RoundedCornerShape(12.dp))
-          .background(if (spotted) WaxCrimson.copy(alpha = 0.14f) else SepiaMuted.copy(alpha = 0.12f))
+          .background(
+            when {
+              isMount -> SeaInk.copy(alpha = 0.16f)
+              spotted -> WaxCrimson.copy(alpha = 0.14f)
+              else -> SepiaMuted.copy(alpha = 0.12f)
+            }
+          )
           .padding(horizontal = 8.dp, vertical = 4.dp),
       ) {
         Text(
-          text = stringResource(if (spotted) R.string.species_spotted else R.string.species_unseen),
+          text = when {
+            isMount -> "Bineğin"
+            spotted -> stringResource(R.string.species_spotted)
+            else -> stringResource(R.string.species_unseen)
+          },
           style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-          color = if (spotted) WaxCrimson else SepiaMuted,
+          color = when {
+            isMount -> SeaInk
+            spotted -> WaxCrimson
+            else -> SepiaMuted
+          },
         )
       }
     }
 
     Spacer(modifier = Modifier.height(8.dp))
 
-    Box(
+    // Canon fandom dimensions bar
+    Row(
       modifier = Modifier
         .fillMaxWidth()
-        .aspectRatio(4f / 3f)
-        .clip(RoundedCornerShape(10.dp))
-        .border(0.8.dp, SepiaMuted.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+        .clip(RoundedCornerShape(8.dp))
+        .background(ParchmentMid.copy(alpha = 0.7f))
+        .padding(horizontal = 10.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Image(
-        painter = painterResource(id = species.sketchRes),
-        contentDescription = species.name,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-          .fillMaxSize()
-          .alpha(if (spotted) 1f else 0.42f),
+      Text(
+        text = "Boy: ${species.canonLength}",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = SepiaInk,
       )
-      if (!spotted) {
-        Box(
+      Text(
+        text = "Kanat: ${species.canonWingspan}",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = SepiaInk,
+      )
+    }
+
+    if (species.sketchRes != null) {
+      Spacer(modifier = Modifier.height(8.dp))
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .aspectRatio(4f / 3f)
+          .clip(RoundedCornerShape(10.dp))
+          .border(0.8.dp, SepiaMuted.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+      ) {
+        Image(
+          painter = painterResource(id = species.sketchRes),
+          contentDescription = species.name,
+          contentScale = ContentScale.Crop,
           modifier = Modifier
             .fillMaxSize()
-            .background(ParchmentMid.copy(alpha = 0.34f)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "${species.regionName} semalarında ara",
-            style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
-            color = SepiaInk,
-            modifier = Modifier
-              .clip(RoundedCornerShape(12.dp))
-              .background(ParchmentLight.copy(alpha = 0.88f))
-              .padding(horizontal = 12.dp, vertical = 6.dp),
-          )
-        }
+            .alpha(if (spotted) 1f else 0.42f),
+        )
+      }
+    } else {
+      Spacer(modifier = Modifier.height(6.dp))
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(8.dp))
+          .border(0.8.dp, classColor.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
+          .padding(horizontal = 10.dp, vertical = 7.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(Color(species.emissiveR, species.emissiveG, species.emissiveB)),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = if (spotted) species.traits else "${species.regionName} semalarında ara",
+          style = MaterialTheme.typography.bodyMedium.copy(
+            fontStyle = if (spotted) FontStyle.Normal else FontStyle.Italic,
+          ),
+          color = if (spotted) SepiaInk else SepiaMuted,
+        )
       }
     }
 
     Spacer(modifier = Modifier.height(8.dp))
+    if (species.sketchRes != null) {
+      Text(
+        text = species.traits,
+        style = MaterialTheme.typography.bodyMedium,
+        color = SepiaInk,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+    }
     Text(
       text = "${stringResource(R.string.species_food_label)}: ${species.favoriteFood}",
       style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
